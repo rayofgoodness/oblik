@@ -77,6 +77,7 @@ function persist() {
 }
 // Закриття вікна під час очікування збереження — зберегти негайно
 window.addEventListener('pagehide', () => {
+  document.activeElement?.blur?.(); // дописати значення з поля, яке ще редагують
   if (!saveTimer) return;
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -136,7 +137,7 @@ const closingFrom = (opening, t) => sum([opening, t.income, -t.revenue, -t.write
 
 /* ================== Зміни ================== */
 const lastShift = () => data.shifts[data.shifts.length - 1];
-const currentShiftNumber = () => data.shifts.length + 1;
+const currentShiftNumber = () => data.current.number || Math.max(0, ...data.shifts.map((s) => s.number || 0)) + 1;
 // Початковий залишок поточної зміни: введений вручну або кінцевий попередньої зміни
 function currentOpening() {
   if (data.current.opening != null) return { value: data.current.opening, auto: false };
@@ -147,6 +148,40 @@ const isoOf = (ts) => {
   const d = new Date(ts);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
+// Мітка часу ↔ значення поля datetime-local (місцевий час)
+const toLocalInput = (ts) => ts ? new Date(ts - new Date(ts).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+function fromLocalInput(v) {
+  const ts = v ? new Date(v).getTime() : NaN;
+  return ts >= new Date(2000, 0, 1).getTime() && ts < new Date(2100, 0, 1).getTime() ? ts : null;
+}
+// Виправлений номер зміни: ціле число > 0, не зайняте іншою зміною; інакше null
+function parseShiftNumber(v, takenNumbers) {
+  const n = parseNum(v);
+  if (!Number.isInteger(n) || n <= 0) { alert('Номер зміни — ціле число, більше нуля.'); return null; }
+  if (takenNumbers.includes(n)) { alert(`Зміна №${n} вже є. Вкажіть інший номер.`); return null; }
+  return n;
+}
+// Перерахувати залишок на кінець зміни після виправлення. Якщо наступна зміна
+// взяла цей залишок як початковий — оновити і її, і так далі до поточної.
+// Початковий залишок, уведений вручну (інше число), лишається як є.
+function recalcFrom(shift) {
+  const start = data.shifts.indexOf(shift);
+  if (start < 0) return;
+  for (let i = start; i < data.shifts.length; i++) {
+    const s = data.shifts[i];
+    const old = s.closing;
+    s.closing = closingFrom(s.opening, totalsOf(s.entries));
+    if (s.closing === old) return;
+    const next = data.shifts[i + 1];
+    if (!next) {
+      if (data.current.opening === old) data.current.opening = null;
+    } else if (next.opening === old) {
+      next.opening = s.closing;
+    } else {
+      return;
+    }
+  }
+}
 // Період зміни за датами записів; без записів — за датами відкриття/закриття
 function periodOf(list, fromTs, toTs) {
   const dates = list.map((e) => e.date).sort();
@@ -157,6 +192,11 @@ function periodOf(list, fromTs, toTs) {
 }
 
 /* ================== Журнал: відображення ================== */
+// Показати значення, не перебиваючи того, що зараз друкують
+function setField(sel, value) {
+  const el = $(sel);
+  if (document.activeElement !== el) el.value = value;
+}
 let editingId = null;
 
 const numCell = (n, cls = '') => `<td class="r ${n ? cls : 'zero'}">${money(n)}</td>`;
@@ -165,10 +205,9 @@ const totalsCells = (t, strong) =>
   numCell(t.income, strong ? 'c-income' : '') + numCell(t.termT) + numCell(t.cashK) + numCell(t.suppliers) +
   netCell(t.cashNet) + numCell(t.revenue, 'c-kasa') + numCell(percentOf(t.revenue)) + numCell(t.writeoff, strong ? 'c-writeoff' : '');
 
-// Рядки таблиці журналу, згруповані по днях. editable — з кнопками ✎ ✕ (лише поточна зміна)
-function journalBodyHtml(list, editable) {
+// Рядки таблиці журналу, згруповані по днях, з кнопками ✎ ✕
+function journalBodyHtml(list) {
   const rows = [];
-  const actionsEmpty = editable ? '<td class="no-print"></td>' : '';
   let i = 0;
   while (i < list.length) {
     const day = list[i].date;
@@ -187,22 +226,22 @@ function journalBodyHtml(list, editable) {
         ${numCell(percentOf(revenueOf(e)))}
         ${numCell(e.writeoff, 'c-writeoff')}
         <td class="wrap">${esc(e.comment)}</td>
-        ${editable ? `<td class="no-print r">
+        <td class="no-print r">
           <button class="icon-btn" data-edit="${e.id}" title="Редагувати">✎</button>
           <button class="icon-btn del" data-del="${e.id}" title="Видалити">✕</button>
-        </td>` : ''}
+        </td>
       </tr>`);
     });
     if (dayList.length > 1) {
       rows.push(`<tr class="day-sum"><td></td><td>Сума за ${fmtDate(day).slice(0, 5)}</td>
-        ${totalsCells(totalsOf(dayList), false)}<td></td>${actionsEmpty}</tr>`);
+        ${totalsCells(totalsOf(dayList), false)}<td></td><td class="no-print"></td></tr>`);
     }
   }
   return rows.join('');
 }
-function journalFootHtml(list, editable) {
+function journalFootHtml(list) {
   if (!list.length) return '';
-  return `<tr><td colspan="2">Заг:</td>${totalsCells(totalsOf(list), true)}<td></td>${editable ? '<td class="no-print"></td>' : ''}</tr>`;
+  return `<tr><td colspan="2">Заг:</td>${totalsCells(totalsOf(list), true)}<td></td><td class="no-print"></td></tr>`;
 }
 function summaryHtml(opening, t) {
   return `
@@ -220,8 +259,8 @@ function summaryHtml(opening, t) {
 
 function renderJournal() {
   const list = sortEntries(data.entries);
-  $('#journalTable tbody').innerHTML = journalBodyHtml(list, true);
-  $('#journalTable tfoot').innerHTML = journalFootHtml(list, true);
+  $('#journalTable tbody').innerHTML = journalBodyHtml(list);
+  $('#journalTable tfoot').innerHTML = journalFootHtml(list);
   $('#journalEmpty').classList.toggle('hidden', list.length > 0);
 
   const op = currentOpening();
@@ -229,7 +268,8 @@ function renderJournal() {
   if (document.activeElement !== opEl) opEl.value = op.auto && !op.value ? '' : inputNum(op.value);
   opEl.placeholder = '0,00';
   $('#openingHint').textContent = op.auto ? 'перенесено з попередньої зміни' : '';
-  $('#shiftInfo').textContent = `№${currentShiftNumber()} · з ${fmtDate(isoOf(data.current.started))}`;
+  setField('#curNumber', currentShiftNumber());
+  setField('#curStarted', isoOf(data.current.started));
 
   $('#summary').innerHTML = summaryHtml(op.value, totalsOf(list));
   $('#journalPrintTitle').textContent = `Журнал обліку — зміна №${currentShiftNumber()}, ${periodOf(list, data.current.started, Date.now())}`;
@@ -255,26 +295,38 @@ function resetForm(keepDate) {
   $('#btnCancelEdit').classList.add('hidden');
 }
 
+function fillEntryForm(f, e) {
+  f.date.value = e.date;
+  f.name.value = e.name || '';
+  f.comment.value = e.comment || '';
+  for (const k of NUM_FIELDS) f[k].value = inputNum(e[k]);
+}
+// Дані запису з форми; null — якщо щось заповнено неправильно (користувача вже попереджено)
+function readEntryForm(f) {
+  const vals = {};
+  for (const k of NUM_FIELDS) {
+    const n = parseNum(f[k].value);
+    if (Number.isNaN(n)) {
+      alert('Неправильне число в полі «' + f[k].closest('.field').querySelector('span').textContent + '»');
+      f[k].focus();
+      return null;
+    }
+    vals[k] = n;
+  }
+  const name = f.name.value.trim();
+  const comment = f.comment.value.trim();
+  if (!f.date.value) { f.date.focus(); return null; }
+  if (!name && !comment && NUM_FIELDS.every((k) => !vals[k])) {
+    alert('Запис порожній — заповніть хоча б одне поле.');
+    return null;
+  }
+  return { date: f.date.value, name, comment, ...vals };
+}
+
 form.addEventListener('submit', (ev) => {
   ev.preventDefault();
-  const vals = {};
-  for (const f of NUM_FIELDS) {
-    const n = parseNum(form[f].value);
-    if (Number.isNaN(n)) {
-      alert('Неправильне число в полі «' + form[f].closest('.field').querySelector('span').textContent + '»');
-      form[f].focus();
-      return;
-    }
-    vals[f] = n;
-  }
-  const name = form.name.value.trim();
-  const comment = form.comment.value.trim();
-  if (!form.date.value) { form.date.focus(); return; }
-  if (!name && !comment && NUM_FIELDS.every((f) => !vals[f])) {
-    alert('Запис порожній — заповніть хоча б одне поле.');
-    return;
-  }
-  const entry = { date: form.date.value, name, comment, ...vals };
+  const entry = readEntryForm(form);
+  if (!entry) return;
   if (editingId) {
     Object.assign(data.entries.find((e) => e.id === editingId), entry);
   } else {
@@ -294,10 +346,7 @@ $('#journalTable').addEventListener('click', (ev) => {
   if (editId) {
     const e = data.entries.find((x) => x.id === editId);
     editingId = e.id;
-    form.date.value = e.date;
-    form.name.value = e.name;
-    form.comment.value = e.comment;
-    for (const f of NUM_FIELDS) form[f].value = inputNum(e[f]);
+    fillEntryForm(form, e);
     form.classList.add('editing');
     $('#formTitle').textContent = 'Редагування запису за ' + fmtDate(e.date);
     $('#btnSubmit').textContent = 'Зберегти зміни';
@@ -306,11 +355,14 @@ $('#journalTable').addEventListener('click', (ev) => {
     form.name.focus();
   }
   if (delId) {
-    const e = data.entries.find((x) => x.id === delId);
-    confirmDelete(`Видалити запис за ${fmtDate(e.date)}${e.name ? ' «' + e.name + '»' : ''}?`, () => {
-      data.entries = data.entries.filter((x) => x.id !== delId);
-      if (editingId === delId) resetForm(false);
-      persist();
+    const idx = data.entries.findIndex((x) => x.id === delId);
+    const e = data.entries[idx];
+    data.entries.splice(idx, 1);
+    if (editingId === delId) resetForm(false);
+    persist();
+    renderJournal();
+    offerUndo(`Запис ${e.name ? '«' + e.name + '» ' : ''}за ${fmtDate(e.date)} видалено`, () => {
+      data.entries.splice(Math.min(idx, data.entries.length), 0, e);
       renderJournal();
     });
   }
@@ -327,6 +379,29 @@ $('#opening').addEventListener('change', (ev) => {
   }
   persist();
   renderJournal();
+});
+
+// Номер і дата початку поточної зміни
+$('#curNumber').addEventListener('change', (ev) => {
+  if (!ev.target.value.trim()) {
+    delete data.current.number; // порожньо — автоматичний номер
+  } else {
+    const n = parseShiftNumber(ev.target.value, data.shifts.map((s) => s.number));
+    if (n) data.current.number = n;
+  }
+  ev.target.value = currentShiftNumber();
+  persist();
+  renderJournal();
+});
+$('#curStarted').addEventListener('focusout', (ev) => {
+  const time = toLocalInput(data.current.started).slice(10);
+  const ts = fromLocalInput(ev.target.value && ev.target.value + time);
+  if (ts && ev.target.value !== isoOf(data.current.started)) {
+    data.current.started = ts;
+    persist();
+    renderJournal();
+  }
+  ev.target.value = isoOf(data.current.started);
 });
 
 /* ================== Закрити зміну ================== */
@@ -403,44 +478,174 @@ function renderShifts() {
       ${numCell(t.writeoff, 'c-writeoff')}
       <td class="r"><strong>${money(s.closing)}</strong></td>
       <td class="wrap">${esc(s.note)}</td>
-      <td class="no-print r"><button class="btn ghost small" data-open="${s.id}">Відкрити</button></td>
+      <td class="no-print r nowrap">
+        <button class="btn ghost small" data-open="${s.id}">Відкрити</button>
+        <button class="icon-btn del" data-delshift="${s.id}" title="Видалити зміну">✕</button>
+      </td>
     </tr>`;
   }).join('');
   $('#shiftListEmpty').classList.toggle('hidden', data.shifts.length > 0);
   $('#shiftListTable').classList.toggle('hidden', data.shifts.length === 0);
 }
 
-function renderShiftView(s) {
+function renderShiftHead(s) {
   const t = totalsOf(s.entries);
   const period = periodOf(s.entries, s.started, s.closed);
   $('#shiftTitle').textContent = `Зміна №${s.number}`;
   $('#shiftMeta').textContent = `${period} · закрита ${fmtDateTime(s.closed)}${s.note ? ' · ' + s.note : ''}`;
   $('#shiftPrintTitle').textContent = `Журнал обліку — зміна №${s.number}, ${period}`;
-  $('#shiftTable tbody').innerHTML = journalBodyHtml(s.entries, false);
-  $('#shiftTable tfoot').innerHTML = journalFootHtml(s.entries, false);
-  $('#shiftEmpty').classList.toggle('hidden', s.entries.length > 0);
   $('#shiftSummary').innerHTML = summaryHtml(s.opening, t);
 
-  const stock = s.stock || [];
-  $('#shiftStockCard').classList.toggle('hidden', stock.length === 0);
-  $('#shiftStockTable tbody').innerHTML = stock.map((x, i) => `<tr>
-      <td class="c">${i + 1}</td><td>${esc(x.name)}</td>
-      <td class="r">${qtyFmt.format(x.qty || 0)} ${x.unit === 'g' ? 'г' : 'шт'}</td>
-      <td class="r">${money(x.price)} ${x.unit === 'g' ? 'за кг' : 'за шт'}</td>
-      <td class="r"><strong>${money(stockSumOf(x))}</strong></td></tr>`).join('');
-  $('#shiftStockTotal').textContent = money(s.stockTotal);
+  setField('#sNumber', s.number);
+  setField('#sStarted', toLocalInput(s.started));
+  setField('#sClosed', toLocalInput(s.closed));
+  setField('#sOpening', s.opening === 0 ? '0' : inputNum(s.opening));
+  setField('#sNote', s.note || '');
 
   // Помилково закриту зміну можна відкрити знову — лише останню і лише поки нова порожня
   $('#btnShiftReopen').classList.toggle('hidden', !(s === lastShift() && data.entries.length === 0));
 }
 
+function renderShiftView(s) {
+  renderShiftHead(s);
+  $('#shiftTable tbody').innerHTML = journalBodyHtml(s.entries);
+  $('#shiftTable tfoot').innerHTML = journalFootHtml(s.entries);
+  $('#shiftEmpty').classList.toggle('hidden', s.entries.length > 0);
+
+  s.stock ||= [];
+  $('#shiftStockCard').classList.toggle('no-print', s.stock.length === 0);
+  $('#shiftStockTable').classList.toggle('hidden', s.stock.length === 0);
+  $('#shiftStockTable tbody').innerHTML = s.stock.map(stockRowHtml).join('');
+  updateShiftStockTotal(s);
+}
+
+function updateShiftStockTotal(s) {
+  s.stockTotal = sum(s.stock.map(stockSumOf));
+  $('#shiftStockTotal').textContent = money(s.stockTotal);
+}
+
+/* ----- Виправлення закритої зміни ----- */
+// Після будь-якої правки: порядок записів, залишки (і наступних змін), збереження
+function shiftChanged(s) {
+  s.entries = sortEntries(s.entries);
+  recalcFrom(s);
+  persist();
+  renderShifts();
+  renderJournal();
+}
+
+// focusout, а не change: поле дати надсилає change на кожну цифру
+$('#shiftFields').addEventListener('focusout', (ev) => {
+  const s = shiftById(viewedShiftId);
+  const el = ev.target;
+  if (!s || !(el instanceof HTMLInputElement)) return;
+  const before = JSON.stringify([s.number, s.started, s.closed, s.opening, s.note]);
+  const raw = el.value.trim();
+  if (el.id === 'sNumber' && raw !== String(s.number)) {
+    const taken = data.shifts.filter((x) => x !== s).map((x) => x.number);
+    if (data.current.number) taken.push(data.current.number);
+    s.number = parseShiftNumber(raw, taken) || s.number;
+  } else if ((el.id === 'sStarted' && raw !== toLocalInput(s.started)) || (el.id === 'sClosed' && raw !== toLocalInput(s.closed))) {
+    const ts = fromLocalInput(raw);
+    const started = el.id === 'sStarted' ? ts : s.started;
+    const closed = el.id === 'sClosed' ? ts : s.closed;
+    if (!ts) alert('Неправильна дата.');
+    else if (started && closed && started > closed) alert('Зміна не може закритися раніше, ніж почалася.');
+    else Object.assign(s, { started, closed });
+  } else if (el.id === 'sOpening') {
+    const prev = data.shifts[data.shifts.indexOf(s) - 1];
+    const n = raw === '' ? (prev ? prev.closing : 0) : parseNum(raw);
+    if (Number.isNaN(n)) alert('Неправильне число');
+    else s.opening = n;
+  } else if (el.id === 'sNote') {
+    s.note = raw;
+  }
+  // Показати збережене значення, навіть якщо введене відхилено
+  el.value = { sNumber: s.number, sStarted: toLocalInput(s.started), sClosed: toLocalInput(s.closed),
+    sOpening: s.opening === 0 ? '0' : inputNum(s.opening), sNote: s.note || '' }[el.id];
+  if (JSON.stringify([s.number, s.started, s.closed, s.opening, s.note]) !== before) {
+    // Таблиці не перемальовуємо: інакше клік, яким вийшли з поля, загубиться
+    recalcFrom(s);
+    persist();
+    renderShiftHead(s);
+    renderJournal();
+  }
+});
+$('#shiftFields').addEventListener('submit', (ev) => ev.preventDefault());
+$('#shiftFields').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); ev.target.blur(); }
+});
+
+// Записи закритої зміни — у вікні
+const entryForm2 = $('#shiftEntryForm');
+let shiftEntryId = null; // null — новий запис
+function openShiftEntry(e) {
+  const s = shiftById(viewedShiftId);
+  shiftEntryId = e ? e.id : null;
+  entryForm2.reset();
+  fillEntryForm(entryForm2, e || { date: s.entries.at(-1)?.date || isoOf(s.closed) });
+  $('#shiftEntryTitle').textContent = `${e ? 'Редагування запису' : 'Новий запис'} — зміна №${s.number}`;
+  $('#shiftEntryDialog').showModal();
+  entryForm2.name.focus();
+}
+$('#btnShiftEntryAdd').addEventListener('click', () => openShiftEntry(null));
+$('#shiftEntryCancel').addEventListener('click', () => $('#shiftEntryDialog').close());
+entryForm2.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const s = shiftById(viewedShiftId);
+  const entry = readEntryForm(entryForm2);
+  if (!s || !entry) return;
+  const existing = s.entries.find((e) => e.id === shiftEntryId);
+  if (existing) Object.assign(existing, entry);
+  else s.entries.push({ id: uid(), created: Date.now(), ...entry });
+  $('#shiftEntryDialog').close();
+  shiftChanged(s);
+});
+$('#shiftTable').addEventListener('click', (ev) => {
+  const { edit, del } = ev.target.dataset;
+  const s = shiftById(viewedShiftId);
+  const e = s?.entries.find((x) => x.id === (edit || del));
+  if (!e) return;
+  if (edit) { openShiftEntry(e); return; }
+  s.entries = s.entries.filter((x) => x !== e);
+  shiftChanged(s);
+  offerUndo(`Запис ${e.name ? '«' + e.name + '» ' : ''}за ${fmtDate(e.date)} видалено`, () => {
+    const target = shiftById(s.id);
+    if (!target) return;
+    target.entries.push(e);
+    shiftChanged(target);
+  });
+});
+
 $('#shiftListTable').addEventListener('click', (ev) => {
+  const delId = ev.target.dataset.delshift;
+  if (delId) { deleteShift(delId); return; }
   const id = ev.target.closest('[data-open]')?.dataset.open;
   if (!id) return;
   viewedShiftId = id;
   renderShifts();
   window.scrollTo({ top: 0 });
 });
+$('#btnShiftDelete').addEventListener('click', () => deleteShift(viewedShiftId));
+
+// Видалити зміну з архіву — одним кліком, з можливістю повернути.
+// Інші зміни не перераховуються: їхні залишки збережені в них самих.
+function deleteShift(id) {
+  const idx = data.shifts.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  const shift = data.shifts[idx];
+  data.shifts.splice(idx, 1);
+  if (viewedShiftId === id) viewedShiftId = null;
+  persist();
+  renderShifts();
+  renderJournal();
+  offerUndo(`Зміну №${shift.number} видалено`, () => {
+    data.shifts.splice(Math.min(idx, data.shifts.length), 0, shift);
+    renderShifts();
+    renderJournal();
+  });
+}
+
 $('#btnShiftBack').addEventListener('click', () => { viewedShiftId = null; renderShifts(); });
 $('#btnShiftPrint').addEventListener('click', () => store.print());
 $('#btnShiftCsv').addEventListener('click', () => {
@@ -452,7 +657,7 @@ $('#btnShiftReopen').addEventListener('click', () => {
   confirmDelete(`Відкрити зміну №${s.number} знову? Її записи повернуться в журнал, і її можна буде доповнити й закрити ще раз.`, () => {
     data.shifts = data.shifts.filter((x) => x.id !== s.id);
     data.entries = s.entries;
-    data.current = { started: s.started, opening: s.opening };
+    data.current = { started: s.started, opening: s.opening, number: s.number };
     viewedShiftId = null;
     persist();
     showTab('journal');
@@ -466,10 +671,7 @@ const stockSumOf = (s) => {
   return Math.round((s.unit === 'g' ? (q / 1000) * p : q * p) * 100) / 100;
 };
 
-function renderStock(focusId) {
-  const q = $('#stockSearch').value.trim().toLowerCase();
-  const list = data.stock.filter((s) => !q || s.name.toLowerCase().includes(q));
-  $('#stockTable tbody').innerHTML = list.map((s, i) => `
+const stockRowHtml = (s, i) => `
     <tr data-id="${s.id}">
       <td class="c">${i + 1}</td>
       <td class="col-name"><input type="text" data-f="name" value="${esc(s.name)}" placeholder="Назва товару"></td>
@@ -480,9 +682,14 @@ function renderStock(focusId) {
       <td class="r col-qty"><input type="text" class="num" inputmode="decimal" data-f="qty" data-dec="3" value="${inputNum(s.qty)}" placeholder="0"><span class="unit-hint">${s.unit === 'g' ? 'г' : 'шт'}</span></td>
       <td class="r col-price"><input type="text" class="num" inputmode="decimal" data-f="price" value="${inputNum(s.price)}" placeholder="0,00"><span class="unit-hint">${s.unit === 'g' ? 'за кг' : 'за шт'}</span></td>
       <td class="r sum">${money(stockSumOf(s))}</td>
-      <td class="added">${fmtDateTime(s.added)}</td>
+      <td class="added"><input type="datetime-local" data-f="added" value="${toLocalInput(s.added)}" aria-label="Дата додавання"></td>
       <td class="no-print r"><button class="icon-btn del" data-del="${s.id}" title="Видалити">✕</button></td>
-    </tr>`).join('');
+    </tr>`;
+
+function renderStock(focusId) {
+  const q = $('#stockSearch').value.trim().toLowerCase();
+  const list = data.stock.filter((s) => !q || s.name.toLowerCase().includes(q));
+  $('#stockTable tbody').innerHTML = list.map(stockRowHtml).join('');
   $('#stockEmpty').classList.toggle('hidden', data.stock.length > 0);
   updateStockTotal();
   $('#stockPrintTitle').textContent = 'Залишки товару на ' + fmtDate(todayISO());
@@ -494,51 +701,89 @@ function updateStockTotal() {
   $('#stockCount').textContent = data.stock.length;
 }
 
-$('#stockTable').addEventListener('input', (ev) => {
-  const f = ev.target.dataset.f;
-  if (!f || f === 'unit') return;
-  const tr = ev.target.closest('tr');
-  const s = data.stock.find((x) => x.id === tr.dataset.id);
-  if (f === 'name') {
-    s.name = ev.target.value;
-  } else {
-    const n = parseNum(ev.target.value);
-    ev.target.style.borderColor = Number.isNaN(n) ? 'var(--danger)' : '';
-    if (Number.isNaN(n)) return;
-    s[f] = n;
-    tr.querySelector('td.sum').textContent = money(stockSumOf(s));
-    updateStockTotal();
-  }
-  persist();
-});
+// Редагування товарів прямо в таблиці: поточні залишки і знімок у закритій зміні.
+// list — масив товарів; total — оновити суму; render — перемалювати; add — новий рядок
+function bindStockTable(sel, { list, total, render, add }) {
+  const table = $(sel);
+  const itemOf = (el) => list().find((x) => x.id === el.closest('tr')?.dataset.id);
 
-$('#stockTable').addEventListener('change', (ev) => {
-  if (ev.target.dataset.f !== 'unit') return;
-  const s = data.stock.find((x) => x.id === ev.target.closest('tr').dataset.id);
-  s.unit = ev.target.value;
-  persist();
-  renderStock();
-});
-
-$('#stockTable').addEventListener('click', (ev) => {
-  const id = ev.target.dataset.del;
-  if (!id) return;
-  const s = data.stock.find((x) => x.id === id);
-  confirmDelete(`Видалити товар «${s.name || 'без назви'}»?`, () => {
-    data.stock = data.stock.filter((x) => x.id !== id);
+  table.addEventListener('input', (ev) => {
+    const f = ev.target.dataset.f;
+    const s = itemOf(ev.target);
+    if (!s || !['name', 'qty', 'price'].includes(f)) return;
+    if (f === 'name') {
+      s.name = ev.target.value;
+    } else {
+      const n = parseNum(ev.target.value);
+      ev.target.style.borderColor = Number.isNaN(n) ? 'var(--danger)' : '';
+      if (Number.isNaN(n)) return;
+      s[f] = n;
+      ev.target.closest('tr').querySelector('td.sum').textContent = money(stockSumOf(s));
+      total();
+    }
     persist();
-    renderStock();
   });
+
+  table.addEventListener('change', (ev) => {
+    const s = itemOf(ev.target);
+    if (!s || ev.target.dataset.f !== 'unit') return;
+    s.unit = ev.target.value;
+    persist();
+    render();
+  });
+
+  table.addEventListener('focusout', (ev) => {
+    const s = itemOf(ev.target);
+    if (!s || ev.target.dataset.f !== 'added') return;
+    const ts = fromLocalInput(ev.target.value);
+    if (ts && ev.target.value !== toLocalInput(s.added)) {
+      s.added = ts;
+      persist();
+    }
+    ev.target.value = toLocalInput(s.added);
+  });
+
+  table.addEventListener('click', (ev) => {
+    if (!ev.target.dataset.del) return;
+    const items = list();
+    const s = itemOf(ev.target);
+    if (!s) return;
+    confirmDelete(`Видалити товар «${s.name || 'без назви'}»?`, () => {
+      items.splice(items.indexOf(s), 1);
+      persist();
+      render();
+    });
+  });
+
+  // Enter у полі — перехід до наступного поля / новий рядок
+  table.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') return;
+    ev.preventDefault();
+    const inputs = [...table.querySelectorAll('input:not([data-f="added"])')];
+    if (ev.target.dataset.f === 'added') { ev.target.blur(); return; }
+    const next = inputs[inputs.indexOf(ev.target) + 1];
+    if (next) next.focus(); else add();
+  });
+}
+
+bindStockTable('#stockTable', { list: () => data.stock, total: updateStockTotal, render: () => renderStock(), add: addStock });
+bindStockTable('#shiftStockTable', {
+  list: () => shiftById(viewedShiftId)?.stock || [],
+  total: () => updateShiftStockTotal(shiftById(viewedShiftId)),
+  render: renderShifts,
+  add: addShiftStock,
 });
 
-// Enter у полі — перехід до наступного поля / новий рядок
-$('#stockTable').addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') return;
-  ev.preventDefault();
-  const inputs = [...document.querySelectorAll('#stockTable input')];
-  const next = inputs[inputs.indexOf(ev.target) + 1];
-  if (next) next.focus(); else addStock();
-});
+function addShiftStock() {
+  const s = shiftById(viewedShiftId);
+  if (!s) return;
+  const item = { id: uid(), added: s.closed, name: '', unit: 'g', qty: 0, price: 0 };
+  s.stock.push(item);
+  persist();
+  renderShifts();
+  $(`#shiftStockTable tr[data-id="${item.id}"] input[data-f="name"]`)?.focus();
+}
+$('#btnShiftStockAdd').addEventListener('click', addShiftStock);
 
 function addStock() {
   const s = { id: uid(), added: Date.now(), name: '', unit: 'g', qty: 0, price: 0 };
@@ -581,6 +826,30 @@ $('#btnStockCsv').addEventListener('click', () => {
 $('#btnJournalPrint').addEventListener('click', () => store.print());
 $('#btnStockPrint').addEventListener('click', () => store.print());
 $('#btnFolder').addEventListener('click', () => store.openDataFolder());
+
+/* ================== Скасування видалення ================== */
+const UNDO_MS = 8000;
+let undoAction = null;
+let undoTimer = null;
+function offerUndo(text, restore) {
+  undoAction = restore;
+  $('#undoText').textContent = text;
+  $('#undoToast').classList.remove('hidden');
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(hideUndo, UNDO_MS);
+}
+function hideUndo() {
+  clearTimeout(undoTimer);
+  undoAction = null;
+  $('#undoToast').classList.add('hidden');
+}
+$('#undoBtn').addEventListener('click', () => {
+  const restore = undoAction;
+  hideUndo();
+  if (!restore) return;
+  restore();
+  persist();
+});
 
 /* ================== Підтвердження ================== */
 function confirmDelete(text, onYes, yesLabel = 'Так, видалити') {

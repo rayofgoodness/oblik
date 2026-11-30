@@ -61,7 +61,10 @@
     <section class="toolbar">
       <div class="shift-info">
         <span>Поточна зміна</span>
-        <strong id="shiftInfo"></strong>
+        <div class="shift-cur">
+          <span>№</span><input type="text" id="curNumber" class="num" inputmode="numeric" data-dec="0" aria-label="Номер поточної зміни">
+          <span>з</span><input type="date" id="curStarted" aria-label="Дата початку поточної зміни">
+        </div>
       </div>
       <label class="field inline">
         <span>Початковий залишок</span>
@@ -156,10 +159,24 @@
           <span class="hint" id="shiftMeta"></span>
         </div>
         <div class="spacer"></div>
+        <button id="btnShiftDelete" class="btn ghost danger-text" title="Видалити цю зміну з архіву">Видалити зміну</button>
         <button id="btnShiftReopen" class="btn ghost hidden" title="Повернути записи цієї зміни в журнал">Відкрити знову</button>
         <button id="btnShiftCsv" class="btn ghost">Excel (CSV)</button>
         <button id="btnShiftPrint" class="btn ghost">Друк</button>
       </div>
+      <form id="shiftFields" class="card entry-form" autocomplete="off" novalidate>
+        <div class="grid">
+          <label class="field"><span>Номер зміни</span><input type="text" id="sNumber" class="num" inputmode="numeric" data-dec="0"></label>
+          <label class="field"><span>Початок</span><input type="datetime-local" id="sStarted"></label>
+          <label class="field"><span>Закрита</span><input type="datetime-local" id="sClosed"></label>
+          <label class="field"><span>Початковий залишок</span><input type="text" id="sOpening" class="num" inputmode="decimal" data-signed></label>
+          <label class="field wide"><span>Коментар до зміни</span><input type="text" id="sNote"></label>
+        </div>
+        <div class="form-actions">
+          <button type="button" id="btnShiftEntryAdd" class="btn primary">+ Додати запис</button>
+          <span class="hint">Виправлення зберігаються одразу. Залишки наступних змін перераховуються, якщо їхній початковий залишок перенесено з цієї.</span>
+        </div>
+      </form>
       <section class="card table-card">
         <div class="print-title" id="shiftPrintTitle"></div>
         <table class="table" id="shiftTable">
@@ -176,6 +193,7 @@
             <th class="r">5%</th>
             <th class="r">Списання</th>
             <th>Коментар</th>
+            <th class="no-print"></th>
           </tr>
           </thead>
           <tbody></tbody>
@@ -185,11 +203,14 @@
       </section>
       <section class="card summary" id="shiftSummary"></section>
       <section class="card table-card" id="shiftStockCard">
-        <h3 class="card-title">Залишки товару на момент закриття</h3>
-        <table class="table" id="shiftStockTable">
-          <thead><tr><th class="c">№</th><th>Найменування</th><th class="r">Кількість</th><th class="r">Ціна</th><th class="r">Сума</th></tr></thead>
+        <div class="card-head">
+          <h3 class="card-title">Залишки товару на момент закриття</h3>
+          <button type="button" id="btnShiftStockAdd" class="btn ghost small no-print">+ Додати товар</button>
+        </div>
+        <table class="table stock" id="shiftStockTable">
+          <thead><tr><th class="c">№</th><th>Найменування</th><th>Одиниця</th><th class="r">Кількість</th><th class="r">Ціна</th><th class="r">Сума</th><th>Дата додавання</th><th class="no-print"></th></tr></thead>
           <tbody></tbody>
-          <tfoot><tr><td colspan="4">Всього товару на суму</td><td class="r" id="shiftStockTotal"></td></tr></tfoot>
+          <tfoot><tr><td colspan="5">Всього товару на суму</td><td class="r" id="shiftStockTotal"></td><td></td><td class="no-print"></td></tr></tfoot>
         </table>
       </section>
     </section>
@@ -248,6 +269,31 @@
       <div class="form-actions">
         <button type="submit" class="btn primary" id="pwSave">Зберегти</button>
         <button type="button" class="btn ghost" id="pwCancel">Скасувати</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="undoToast" class="toast hidden" role="status" aria-live="polite">
+    <span id="undoText"></span>
+    <button id="undoBtn" class="btn small">Повернути</button>
+  </div>
+
+  <dialog id="shiftEntryDialog">
+    <form id="shiftEntryForm" autocomplete="off" novalidate>
+      <h3 id="shiftEntryTitle"></h3>
+      <div class="grid">
+        <label class="field"><span>Дата</span><input type="date" name="date" required></label>
+        <label class="field wide"><span>Найменування товару / постачальник</span><input type="text" name="name" list="nameList"></label>
+        <label class="field"><span>Надходження</span><input type="text" name="income" inputmode="decimal" class="num"></label>
+        <label class="field"><span>Термінал</span><input type="text" name="termT" inputmode="decimal" class="num"></label>
+        <label class="field"><span>Каса готівка</span><input type="text" name="cashK" inputmode="decimal" class="num"></label>
+        <label class="field"><span>Витрати (постачальникам)</span><input type="text" name="suppliers" inputmode="decimal" class="num"></label>
+        <label class="field"><span>Списання</span><input type="text" name="writeoff" inputmode="decimal" class="num"></label>
+        <label class="field wide"><span>Коментар</span><input type="text" name="comment"></label>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn primary">Зберегти</button>
+        <button type="button" class="btn ghost" id="shiftEntryCancel">Скасувати</button>
       </div>
     </form>
   </dialog>
