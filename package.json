@@ -1,60 +1,19 @@
 {
   "name": "oblik",
-  "productName": "Oblik",
   "version": "1.4.0",
   "description": "Облік магазину — офлайн",
   "author": {
     "name": "rayofgoodness",
     "url": "https://github.com/rayofgoodness"
   },
-  "main": "main.js",
   "private": true,
   "scripts": {
-    "start": "electron .",
-    "dist:win": "electron-builder --win --x64",
-    "dist:win-zip": "electron-builder --win zip --x64",
     "deploy:web": "wrangler deploy",
     "rust:dev": "tauri dev",
     "rust:build:win": "PATH=/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc"
   },
-  "build": {
-    "appId": "ua.shop.oblik",
-    "productName": "Oblik",
-    "files": [
-      "main.js",
-      "preload.js",
-      "src/**/*"
-    ],
-    "directories": {
-      "output": "dist"
-    },
-    "win": {
-      "target": [
-        "nsis",
-        "zip"
-      ],
-      "signAndEditExecutable": false
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": "always",
-      "createStartMenuShortcut": true,
-      "shortcutName": "Облік магазину",
-      "uninstallDisplayName": "Облік магазину",
-      "deleteAppDataOnUninstall": false,
-      "artifactName": "Oblik-Setup-${version}.${ext}",
-      "installerLanguages": [
-        "uk_UA"
-      ],
-      "language": "1058"
-    }
-  },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
-    "electron": "^45.2.3",
-    "electron-builder": "^26.18.0",
     "wrangler": "^4.158.0"
   }
 }

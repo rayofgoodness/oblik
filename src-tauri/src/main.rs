@@ -1,7 +1,7 @@
 // Облік магазину — версія на Rust (Tauri 2).
-// Інтерфейс спільний з Electron-версією: папка ../src.
-// Дані в тій самій папці, що й у Electron: %APPDATA%\Oblik\data.json,
-// тому між версіями можна перемикатися без перенесення даних.
+// Інтерфейс спільний з PWA: папка ../src.
+// Дані: %APPDATA%\Oblik\data.json. Папку не змінювати: у ній уже лежать дані
+// користувачів, зокрема з колишньої Electron-версії (до 1.4.0).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{fs, path::PathBuf, thread, time::Duration};

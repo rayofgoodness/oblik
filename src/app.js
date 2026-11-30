@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================== Сховище ==================
-   В Electron — window.api (файл data.json на диску).
+   У програмі на ПК — window.api (файл data.json на диску).
    У браузері / PWA на телефоні — localStorage цього пристрою. */
 const IS_DESKTOP = !!window.api;
 const store = window.api || {

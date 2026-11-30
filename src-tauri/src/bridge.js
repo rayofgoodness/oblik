@@ -1,6 +1,6 @@
 // Міст між інтерфейсом (src/app.js) і Rust.
-// Створює window.api з тими самими методами, що й preload.js в Electron,
-// тому app.js працює однаково в обох версіях. Виконується до скриптів сторінки.
+// Створює window.api — сховище для app.js (у PWA замість нього localStorage).
+// Виконується до скриптів сторінки.
 (() => {
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   let pending = Promise.resolve();
